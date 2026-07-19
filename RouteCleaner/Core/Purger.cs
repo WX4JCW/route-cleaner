@@ -35,6 +35,16 @@ public sealed class Purger
                     continue;
                 }
 
+                // Re-verify identity right before deleting: many formats reuse a fixed name
+                // (KLAXKORD.rte), so the Downloader may have overwritten this path with a
+                // brand-new flight since the scan. 2s tolerance covers FAT timestamp granularity.
+                var currentModifiedUtc = File.GetLastWriteTimeUtc(fullPath);
+                if ((currentModifiedUtc - file.ModifiedUtc).Duration() > TimeSpan.FromSeconds(2))
+                {
+                    failures.Add(new PurgeFailure(file, "File changed since it was scanned; skipped for safety. Rescan to include it."));
+                    continue;
+                }
+
                 var (result, aborted) = NativeMethods.RecycleSilently(fullPath);
                 if (result == 0 && !aborted)
                     recycled.Add(file);
@@ -66,8 +76,9 @@ public sealed class Purger
     };
 
     /// <summary>
-    /// SHFileOperationW interop. The native SHFILEOPSTRUCTW is packed(1) on x86 but uses
-    /// natural alignment on x64, so both layouts are declared and chosen at runtime.
+    /// SHFileOperationW interop. The native SHFILEOPSTRUCTW uses natural member alignment
+    /// on both x86 and x64 (pointer width is the only difference, which IntPtr absorbs),
+    /// so a single sequential layout serves both.
     /// </summary>
     private static class NativeMethods
     {
@@ -83,47 +94,18 @@ public sealed class Purger
         internal static (int Result, bool Aborted) RecycleSilently(string fullPath)
         {
             // pFrom must be double-null-terminated; the marshaler appends the second null.
-            var from = fullPath + "\0";
-
-            if (Environment.Is64BitProcess)
+            var op = new SHFILEOPSTRUCTW
             {
-                var op = new SHFILEOPSTRUCTW64
-                {
-                    wFunc = FO_DELETE,
-                    pFrom = from,
-                    fFlags = Flags,
-                };
-                var result = SHFileOperationW(ref op);
-                return (result, op.fAnyOperationsAborted);
-            }
-            else
-            {
-                var op = new SHFILEOPSTRUCTW32
-                {
-                    wFunc = FO_DELETE,
-                    pFrom = from,
-                    fFlags = Flags,
-                };
-                var result = SHFileOperationW(ref op);
-                return (result, op.fAnyOperationsAborted);
-            }
+                wFunc = FO_DELETE,
+                pFrom = fullPath + "\0",
+                fFlags = Flags,
+            };
+            var result = SHFileOperationW(ref op);
+            return (result, op.fAnyOperationsAborted);
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct SHFILEOPSTRUCTW64
-        {
-            public IntPtr hwnd;
-            public uint wFunc;
-            [MarshalAs(UnmanagedType.LPWStr)] public string pFrom;
-            [MarshalAs(UnmanagedType.LPWStr)] public string? pTo;
-            public ushort fFlags;
-            [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
-            public IntPtr hNameMappings;
-            [MarshalAs(UnmanagedType.LPWStr)] public string? lpszProgressTitle;
-        }
-
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
-        private struct SHFILEOPSTRUCTW32
+        private struct SHFILEOPSTRUCTW
         {
             public IntPtr hwnd;
             public uint wFunc;
@@ -136,9 +118,6 @@ public sealed class Purger
         }
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
-        private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW64 lpFileOp);
-
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
-        private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW32 lpFileOp);
+        private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW lpFileOp);
     }
 }

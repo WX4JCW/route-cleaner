@@ -17,7 +17,10 @@ public sealed class MainForm : Form
     private bool _suppressUiEvents;     // true while options controls are being initialized
     private bool _suppressCheckEvents;  // re-entrancy guard for TreeView check cascades
     private bool _busy;
-    private int _lastDaysValue = 7;     // remembered so toggling "Everything" off restores the day count
+
+    // File nodes whose check state the user set by hand. Policy changes must not
+    // silently overwrite a deliberate choice, so these are exempt from re-prechecking.
+    private readonly HashSet<TreeNode> _userTouchedNodes = [];
 
     // Options row
     private readonly FlowLayoutPanel _optionsPanel;
@@ -166,7 +169,8 @@ public sealed class MainForm : Form
             "Checking a group checks all of its files; a group shows checked when any of its files is checked.");
 
         // ---- Wiring ----
-        _radioDays.CheckedChanged += OnPolicyChanged;
+        // Only one radio is wired: a toggle always flips both, so wiring both would
+        // run OnPolicyChanged twice per click.
         _radioEverything.CheckedChanged += OnPolicyChanged;
         _numDays.ValueChanged += OnPolicyChanged;
         _chkIncludeDisabled.CheckedChanged += OnIncludeDisabledChanged;
@@ -189,7 +193,6 @@ public sealed class MainForm : Form
         {
             if (_config.MaxAgeDays is int days && days >= 1 && days <= 365)
             {
-                _lastDaysValue = days;
                 _numDays.Value = days;
                 _radioDays.Checked = true;
             }
@@ -231,8 +234,6 @@ public sealed class MainForm : Form
         if (_suppressUiEvents)
             return;
         _numDays.Enabled = _radioDays.Checked;
-        if (_radioDays.Checked)
-            _lastDaysValue = (int)_numDays.Value;
         _config.MaxAgeDays = _radioEverything.Checked ? null : (int)_numDays.Value;
         _config.Save();
         RefreshTreeCheckStates();
@@ -326,6 +327,7 @@ public sealed class MainForm : Form
         _tree.BeginUpdate();
         try
         {
+            _userTouchedNodes.Clear(); // fresh scan, fresh state
             _tree.Nodes.Clear();
             foreach (var group in groups)
             {
@@ -359,7 +361,11 @@ public sealed class MainForm : Form
         _deleteButton.Enabled = !_settingsFileMissing && AnyFileNodeChecked();
     }
 
-    /// <summary>Re-applies stale pre-checks when the policy changes without rescanning.</summary>
+    /// <summary>
+    /// Re-applies stale pre-checks when the policy changes without rescanning.
+    /// Nodes the user checked or unchecked by hand keep their state — a policy
+    /// tweak must never silently override a deliberate selection.
+    /// </summary>
     private void RefreshTreeCheckStates()
     {
         if (_tree.Nodes.Count == 0)
@@ -373,7 +379,7 @@ public sealed class MainForm : Form
             {
                 foreach (TreeNode fileNode in groupNode.Nodes)
                 {
-                    if (fileNode.Tag is ScannedFile file)
+                    if (!_userTouchedNodes.Contains(fileNode) && fileNode.Tag is ScannedFile file)
                         fileNode.Checked = Classifier.IsStale(file, policy, nowUtc);
                 }
                 groupNode.Checked = groupNode.Nodes.Cast<TreeNode>().Any(n => n.Checked);
@@ -415,10 +421,14 @@ public sealed class MainForm : Form
             if (e.Node.Level == 0)
             {
                 foreach (TreeNode child in e.Node.Nodes)
+                {
                     child.Checked = e.Node.Checked;
+                    _userTouchedNodes.Add(child); // group toggle is a deliberate choice for all its files
+                }
             }
             else if (e.Node.Parent is TreeNode parent)
             {
+                _userTouchedNodes.Add(e.Node);
                 parent.Checked = parent.Nodes.Cast<TreeNode>().Any(n => n.Checked);
             }
         }

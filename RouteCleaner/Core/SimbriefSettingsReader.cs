@@ -79,7 +79,7 @@ public sealed class SimbriefSettingsReader
             var folders = new List<string>();
             foreach (var entry in formatProp.Value.EnumerateObject())
             {
-                if (entry.NameEquals("enabled"))
+                if (string.Equals(entry.Name, "enabled", StringComparison.OrdinalIgnoreCase))
                 {
                     if (entry.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
                         enabled = entry.Value.GetBoolean();
@@ -132,7 +132,7 @@ public sealed class SimbriefSettingsReader
 
         foreach (var simProp in simPaths.EnumerateObject())
         {
-            if (simProp.NameEquals("Documents"))
+            if (string.Equals(simProp.Name, "Documents", StringComparison.OrdinalIgnoreCase))
                 continue; // The user's documents root is never a clean target.
             if (simProp.Value.ValueKind != JsonValueKind.String)
                 continue; // "false" means the sim is not installed.
