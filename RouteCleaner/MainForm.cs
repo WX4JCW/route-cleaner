@@ -54,6 +54,7 @@ public sealed class MainForm : Form
     public MainForm()
     {
         Text = "Route Cleaner";
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { /* icon is cosmetic */ }
         MinimumSize = new Size(900, 600);
         Size = new Size(960, 660);
         StartPosition = FormStartPosition.CenterScreen;
